@@ -19,12 +19,15 @@ public sealed class EditorState
         Anchor = anchor.HasValue ? doc.ClampPosition(anchor.Value) : null;
 
         NormalizeCollapsedSelection();
+        if (!HasSelection)
+            Caret = doc.SnapToTextElement(Caret);
+
         _preferredColumn = null;
     }
 
     public void SetCaret(MarkdownPosition position, bool shift, DocumentModel doc)
     {
-        position = doc.ClampPosition(position);
+        position = doc.SnapToTextElement(position);
 
         if (shift)
         {
@@ -57,13 +60,21 @@ public sealed class EditorState
         return doc.GetText(s, e);
     }
 
-    public bool DeleteSelection(DocumentModel doc)
+    internal (MarkdownPosition Start, MarkdownPosition End) GetSelectionForEdit(DocumentModel doc)
+    {
+        var (start, end) = GetSelection();
+        return (doc.GetTextElementBounds(start).Start, doc.GetTextElementBounds(end).End);
+    }
+
+    public bool DeleteSelection(DocumentModel doc) => DeleteSelection(doc, snapCaret: true);
+
+    private bool DeleteSelection(DocumentModel doc, bool snapCaret)
     {
         if (!HasSelection) return false;
 
-        var (s, e) = GetSelection();
+        var (s, e) = GetSelectionForEdit(doc);
         doc.DeleteRange(s, e);
-        Caret = s;
+        Caret = snapCaret ? doc.SnapToTextElement(s) : s;
         Anchor = null;
         _preferredColumn = null;
         return true;
@@ -73,8 +84,8 @@ public sealed class EditorState
     {
         if (text is null) return false;
 
-        DeleteSelection(doc);
-        Caret = doc.InsertText(Caret, text);
+        DeleteSelection(doc, snapCaret: text.Length == 0);
+        Caret = doc.GetTextElementBounds(doc.InsertText(Caret, text)).End;
         Anchor = null;
         _preferredColumn = null;
         return true;
@@ -82,7 +93,7 @@ public sealed class EditorState
 
     public bool NewLine(DocumentModel doc)
     {
-        DeleteSelection(doc);
+        DeleteSelection(doc, snapCaret: false);
         Caret = doc.InsertNewLine(Caret);
         Anchor = null;
         _preferredColumn = null;
@@ -93,22 +104,22 @@ public sealed class EditorState
     {
         if (DeleteSelection(doc)) return true;
 
-        var old = Caret;
+        int previousVersion = doc.Version;
         Caret = doc.Backspace(Caret);
         Anchor = null;
         _preferredColumn = null;
-        return Caret != old;
+        return doc.Version != previousVersion;
     }
 
     public bool Delete(DocumentModel doc)
     {
         if (DeleteSelection(doc)) return true;
 
-        var old = Caret;
+        int previousVersion = doc.Version;
         Caret = doc.DeleteForward(Caret);
         Anchor = null;
         _preferredColumn = null;
-        return Caret != old;
+        return doc.Version != previousVersion;
     }
 
     public bool MoveLeft(DocumentModel doc, bool shift)
@@ -116,14 +127,14 @@ public sealed class EditorState
         if (!shift && HasSelection)
         {
             var (s, _) = GetSelection();
-            SetCaret(s, false, doc);
+            SetCaret(doc.GetTextElementBounds(s).Start, false, doc);
             return true;
         }
 
         MarkdownPosition target;
         if (Caret.Column > 0)
         {
-            target = new MarkdownPosition(Caret.Line, Caret.Column - 1);
+            target = doc.GetTextElementBounds(Caret with { Column = Caret.Column - 1 }).Start;
         }
         else if (Caret.Line > 0)
         {
@@ -144,7 +155,7 @@ public sealed class EditorState
         if (!shift && HasSelection)
         {
             var (_, e) = GetSelection();
-            SetCaret(e, false, doc);
+            SetCaret(doc.GetTextElementBounds(e).End, false, doc);
             return true;
         }
 
@@ -153,7 +164,7 @@ public sealed class EditorState
 
         if (Caret.Column < len)
         {
-            target = new MarkdownPosition(Caret.Line, Caret.Column + 1);
+            target = doc.GetTextElementBounds(Caret with { Column = Caret.Column + 1 }).End;
         }
         else if (Caret.Line < doc.LineCount - 1)
         {
@@ -225,7 +236,7 @@ public sealed class EditorState
             else targetCol = visualStart;
         }
 
-        var target = new MarkdownPosition(Caret.Line, targetCol);
+        var target = doc.SnapToTextElement(new MarkdownPosition(Caret.Line, targetCol));
         if (target == Caret && !shift) return false;
 
         SetCaret(target, shift, doc);
@@ -257,7 +268,7 @@ public sealed class EditorState
             targetCol = (Caret.Column == visualEnd) ? hardEnd : visualEnd;
         }
 
-        var target = new MarkdownPosition(Caret.Line, targetCol);
+        var target = doc.SnapToTextElement(new MarkdownPosition(Caret.Line, targetCol));
         if (target == Caret && !shift) return false;
 
         SetCaret(target, shift, doc);
@@ -430,22 +441,9 @@ public sealed class EditorState
 
     private void SetCaretVertical(MarkdownPosition position, bool shift, DocumentModel doc)
     {
-        position = doc.ClampPosition(position);
-
-        if (shift)
-        {
-            Anchor ??= Caret;
-            Caret = position;
-            NormalizeCollapsedSelection();
-        }
-        else
-        {
-            Caret = position;
-            Anchor = null;
-        }
-
-        // Keep preferred column for further Up/Down steps.
-        _preferredColumn ??= Caret.Column;
+        int preferredColumn = _preferredColumn ?? Caret.Column;
+        SetCaret(position, shift, doc);
+        _preferredColumn = preferredColumn;
     }
 
     private static int ClampColumn(int column, int lineLength)

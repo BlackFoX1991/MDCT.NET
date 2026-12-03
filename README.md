@@ -243,6 +243,16 @@ Run the sample editor:
 dotnet run --project .\MarkdownPad\MarkdownPad.csproj
 ```
 
+## Tests
+
+Run the xUnit suite on Windows with the .NET 10 SDK.
+
+```powershell
+dotnet test .\MDCT.slnx
+```
+
+The suite covers Unicode editing, Markdown parsing, source-to-display positions, anchor navigation, session recovery, and the WinForms Delete, Backspace, Undo, and Redo workflow.
+
 ## Scope and Notes
 
 MDCT.NET is an editor-focused Markdown implementation. The parsing and presentation behavior are intentionally shaped around desktop editing UX, source fidelity, and practical authoring features such as visual tables, source-aware navigation, inline media, and mixed presentation/raw interaction.

@@ -12,17 +12,27 @@ public static class MarkdownAnchorHelper
     {
         var anchors = new List<MarkdownHeadingAnchor>();
         var slugCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var headingSlugs = headings.Select(heading => (Heading: heading, Slug: NormalizeHeadingSlug(heading.Text))).ToArray();
+        var usedSlugs = new HashSet<string>(headingSlugs.Select(item => item.Slug), StringComparer.OrdinalIgnoreCase);
 
-        foreach (HeadingBlock heading in headings)
+        foreach (var (heading, baseSlug) in headingSlugs)
         {
-            string baseSlug = NormalizeHeadingSlug(heading.Text);
             if (string.IsNullOrEmpty(baseSlug))
                 continue;
 
-            int occurrence = slugCounts.TryGetValue(baseSlug, out int seen) ? seen + 1 : 0;
+            string effectiveSlug = baseSlug;
+            if (slugCounts.TryGetValue(baseSlug, out int occurrence))
+            {
+                do
+                {
+                    occurrence++;
+                    effectiveSlug = $"{baseSlug}-{occurrence}";
+                }
+                while (!usedSlugs.Add(effectiveSlug));
+            }
+
             slugCounts[baseSlug] = occurrence;
 
-            string effectiveSlug = occurrence == 0 ? baseSlug : $"{baseSlug}-{occurrence}";
             string target = BuildHeadingTarget(heading.Level, effectiveSlug);
             anchors.Add(new MarkdownHeadingAnchor(heading, effectiveSlug, target));
         }

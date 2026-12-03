@@ -899,7 +899,8 @@ public sealed class MarkdownGdiEditor : ScrollableControl, ISupportInitialize
 
         if (!_state.HasSelection) return;
 
-        string sel = _state.GetSelectedText(_doc);
+        var (start, end) = _state.GetSelectionForEdit(_doc);
+        string sel = _doc.GetText(start, end);
         if (string.IsNullOrEmpty(sel)) return;
         if (!TryClipboardSetText(sel)) return; // wenn Clipboard gesperrt: nichts löschen
 

@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 
 namespace MarkdownGdi;
 
@@ -8,6 +10,8 @@ public sealed class DocumentModel
     private readonly List<string> _lines = new() { string.Empty };
     private string? _cachedMarkdown;
     private int[]? _lineStartOffsets;
+    private string? _textElementLine;
+    private int[] _textElementStarts = [];
     private int _version;
 
     public IReadOnlyList<string> Lines => _lines;
@@ -20,6 +24,8 @@ public sealed class DocumentModel
         string normalized = NormalizeLineEndings(markdown ?? string.Empty);
 
         _lines.Clear();
+        _textElementLine = null;
+        _textElementStarts = [];
 
         // Wichtig: Split behält bei trailing '\n' eine letzte leere Zeile,
         // was für den Editor korrekt ist.
@@ -57,6 +63,38 @@ public sealed class DocumentModel
         int line = Math.Clamp(p.Line, 0, _lines.Count - 1);
         int col = Math.Clamp(p.Column, 0, _lines[line].Length);
         return new MarkdownPosition(line, col);
+    }
+
+    internal (MarkdownPosition Start, MarkdownPosition End) GetTextElementBounds(MarkdownPosition position)
+    {
+        position = ClampPosition(position);
+        string line = _lines[position.Line];
+        if (position.Column == 0 || position.Column == line.Length)
+            return (position, position);
+
+        if (!ReferenceEquals(line, _textElementLine))
+        {
+            _textElementStarts = Ascii.IsValid(line) ? [] : StringInfo.ParseCombiningCharacters(line);
+            _textElementLine = line;
+        }
+
+        if (_textElementStarts.Length == 0)
+            return (position, position);
+
+        int next = Array.BinarySearch(_textElementStarts, position.Column);
+        if (next >= 0)
+            return (position, position);
+
+        next = ~next;
+        return (
+            position with { Column = _textElementStarts[next - 1] },
+            position with { Column = next < _textElementStarts.Length ? _textElementStarts[next] : line.Length });
+    }
+
+    internal MarkdownPosition SnapToTextElement(MarkdownPosition position)
+    {
+        var (start, end) = GetTextElementBounds(position);
+        return position.Column - start.Column <= end.Column - position.Column ? start : end;
     }
 
     public MarkdownPosition InsertText(MarkdownPosition pos, string text)
@@ -141,9 +179,12 @@ public sealed class DocumentModel
         // Innerhalb Zeile
         if (caret.Column > 0)
         {
-            var start = new MarkdownPosition(caret.Line, caret.Column - 1);
-            DeleteRange(start, caret);
-            return start;
+            var (start, end) = GetTextElementBounds(caret);
+            if (start == end)
+                start = GetTextElementBounds(caret with { Column = caret.Column - 1 }).Start;
+
+            DeleteRange(start, end);
+            return SnapToTextElement(start);
         }
 
         // Zeilenmerge mit vorheriger Zeile
@@ -155,7 +196,7 @@ public sealed class DocumentModel
         InvalidateCaches();
 
         EnsureAtLeastOneLine();
-        return new MarkdownPosition(prevLine, prevCol);
+        return SnapToTextElement(new MarkdownPosition(prevLine, prevCol));
     }
 
     public MarkdownPosition DeleteForward(MarkdownPosition caret)
@@ -167,9 +208,12 @@ public sealed class DocumentModel
         // Zeichen rechts löschen
         if (caret.Column < line.Length)
         {
-            var end = new MarkdownPosition(caret.Line, caret.Column + 1);
-            DeleteRange(caret, end);
-            return caret;
+            var (start, end) = GetTextElementBounds(caret);
+            if (start == end)
+                end = GetTextElementBounds(caret with { Column = caret.Column + 1 }).End;
+
+            DeleteRange(start, end);
+            return SnapToTextElement(start);
         }
 
         // Letzte Zeile -> nichts
@@ -182,7 +226,7 @@ public sealed class DocumentModel
         InvalidateCaches();
 
         EnsureAtLeastOneLine();
-        return caret;
+        return SnapToTextElement(caret);
     }
 
     public MarkdownPosition InsertNewLine(MarkdownPosition caret)
@@ -252,6 +296,8 @@ public sealed class DocumentModel
             endLine = Math.Clamp(endLine, startLine - 1, _lines.Count - 1);
         }
 
+        string[] normalizedNewLines = NormalizeReplacementLines(newLines);
+
         // Nur entfernen, wenn Bereich gültig ist
         if (endLine >= startLine)
         {
@@ -259,7 +305,6 @@ public sealed class DocumentModel
             _lines.RemoveRange(startLine, removeCount);
         }
 
-        string[] normalizedNewLines = NormalizeReplacementLines(newLines);
         if (normalizedNewLines.Length > 0)
             _lines.InsertRange(startLine, normalizedNewLines);
 

@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MarkdownControlNET\MarkdownControlNET.csproj" />
+    <InternalsVisibleTo Include="MDCT.Tests" />
   </ItemGroup>
 
   <ItemGroup>

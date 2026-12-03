@@ -44,16 +44,29 @@ internal static class ApplicationStateStore
         "MarkdownPad",
         "session.json");
 
-    public static MarkdownPadApplicationState Load()
+    public static MarkdownPadApplicationState Load() => Load(StateFilePath);
+
+    internal static MarkdownPadApplicationState Load(string stateFilePath)
     {
         try
         {
-            if (!File.Exists(StateFilePath))
+            if (!File.Exists(stateFilePath))
                 return new MarkdownPadApplicationState();
 
-            string json = File.ReadAllText(StateFilePath);
-            return JsonSerializer.Deserialize<MarkdownPadApplicationState>(json, SerializerOptions)
+            string json = File.ReadAllText(stateFilePath);
+            MarkdownPadApplicationState state = JsonSerializer.Deserialize<MarkdownPadApplicationState>(json, SerializerOptions)
                 ?? new MarkdownPadApplicationState();
+            state.Window ??= new WindowPlacementState();
+            state.RecentFiles ??= [];
+            state.OpenDocuments ??= [];
+            int documentsBeforeSelection = Math.Clamp(state.SelectedTabIndex, 0, state.OpenDocuments.Count);
+            for (int i = 0; i < documentsBeforeSelection; i++)
+            {
+                if (state.OpenDocuments[i] is null)
+                    state.SelectedTabIndex--;
+            }
+            state.OpenDocuments.RemoveAll(document => document is null);
+            return state;
         }
         catch
         {

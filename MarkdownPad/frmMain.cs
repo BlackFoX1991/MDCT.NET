@@ -71,7 +71,11 @@ public partial class frmMain : Form
     private Color _lastProgressBarColor = Color.FromArgb(123, 201, 111);
     private int _lastProgressPercent = 50;
 
-    public frmMain()
+    public frmMain() : this(ApplicationStateStore.Load())
+    {
+    }
+
+    internal frmMain(MarkdownPadApplicationState state)
     {
         InitializeComponent();
 
@@ -86,7 +90,7 @@ public partial class frmMain : Form
         ConfigureTabControl();
         ConfigureDragAndDrop();
 
-        RestoreApplicationState();
+        RestoreApplicationState(state);
         UpdateUiState();
     }
 
@@ -321,10 +325,8 @@ public partial class frmMain : Form
         FormClosing += frmMain_FormClosing;
     }
 
-    private void RestoreApplicationState()
+    private void RestoreApplicationState(MarkdownPadApplicationState state)
     {
-        MarkdownPadApplicationState state = ApplicationStateStore.Load();
-
         _themeMode = state.ThemeMode;
         _lastDirectory = string.IsNullOrWhiteSpace(state.LastDirectory) ? null : state.LastDirectory;
 
@@ -341,20 +343,28 @@ public partial class frmMain : Form
             return;
         }
 
-        foreach (MarkdownPadSessionDocument document in state.OpenDocuments)
-            RestoreSessionDocument(document);
-
-        if (tabControl1.TabPages.Count == 0)
+        int selectedIndex = Math.Clamp(state.SelectedTabIndex, 0, state.OpenDocuments.Count - 1);
+        padTab? previousTab = null;
+        padTab? selectedOrNextTab = null;
+        for (int i = 0; i < state.OpenDocuments.Count; i++)
         {
-            CreateNewTab();
+            if (RestoreSessionDocument(state.OpenDocuments[i]) is not { } tab)
+                continue;
+
+            if (i < selectedIndex)
+                previousTab = tab;
+            else
+                selectedOrNextTab ??= tab;
+        }
+
+        if ((selectedOrNextTab ?? previousTab) is { } selectedTab)
+        {
+            tabControl1.SelectedTab = selectedTab;
+            FocusEditor(selectedTab);
         }
         else
         {
-            int selectedIndex = Math.Clamp(state.SelectedTabIndex, 0, tabControl1.TabPages.Count - 1);
-            tabControl1.SelectedIndex = selectedIndex;
-
-            if (ActiveTab is not null)
-                FocusEditor(ActiveTab);
+            CreateNewTab();
         }
 
         UpdateThemeMenuChecks();
@@ -363,47 +373,43 @@ public partial class frmMain : Form
 
     private padTab? RestoreSessionDocument(MarkdownPadSessionDocument document)
     {
-        string? filePath = string.IsNullOrWhiteSpace(document.FilePath)
-            ? null
-            : Path.GetFullPath(document.FilePath);
-
-        string? restoredName = string.IsNullOrWhiteSpace(filePath)
-            ? document.DefaultName
-            : Path.GetFileName(filePath);
-
-        if (filePath is not null && !document.Modified)
+        string? filePath = null;
+        string markdown = document.Markdown ?? string.Empty;
+        bool modified = document.Modified;
+        try
         {
-            if (File.Exists(filePath))
-            {
-                try
-                {
-                    string markdown = ReadMarkdownFileForOpen(filePath, out bool normalizedLineEndings);
-                    padTab fileTab = CreateNewTab(
-                        select: false,
-                        defaultName: restoredName,
-                        viewScale: NormalizeViewScale(document.ViewScale));
-                    fileTab.RestoreDocument(markdown, filePath, normalizedLineEndings);
-                    return fileTab;
-                }
-                catch
-                {
-                    if (!document.HasContentSnapshot)
-                        return null;
-                }
-            }
-            else if (!document.HasContentSnapshot)
-            {
+            if (!string.IsNullOrWhiteSpace(document.FilePath))
+                filePath = Path.GetFullPath(document.FilePath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            if (!document.HasContentSnapshot)
                 return null;
+
+            modified = true;
+        }
+
+        if (filePath is not null && !modified)
+        {
+            try
+            {
+                markdown = ReadMarkdownFileForOpen(filePath, out modified);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (!document.HasContentSnapshot)
+                    return null;
+
+                modified = true;
             }
         }
 
         padTab tab = CreateNewTab(
             select: false,
-            defaultName: restoredName,
+            defaultName: filePath is null ? document.DefaultName : Path.GetFileName(filePath),
             viewScale: NormalizeViewScale(document.ViewScale));
 
-        bool markModified = document.Modified || (filePath is not null && !File.Exists(filePath));
-        tab.RestoreDocument(document.Markdown ?? string.Empty, filePath, markModified);
+        tab.RestoreDocument(markdown, filePath, modified);
         return tab;
     }
 

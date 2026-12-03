@@ -907,7 +907,7 @@ public static class InlineMarkdown
         }
     }
 
-    private static bool TryReadImageSpan(
+    internal static bool TryReadImageSpan(
         string s,
         int i,
         out int endExclusive,
@@ -988,12 +988,15 @@ public static class InlineMarkdown
         if (closeBracket < 0)
             return false;
 
-        label = s[(i + 2)..closeBracket].Trim();
-        if (string.IsNullOrEmpty(label))
+        ReadOnlySpan<char> rawLabel = s.AsSpan(i + 2, closeBracket - i - 2);
+        ReadOnlySpan<char> labelWithoutLeadingWhitespace = rawLabel.TrimStart();
+        ReadOnlySpan<char> trimmedLabel = labelWithoutLeadingWhitespace.TrimEnd();
+        if (trimmedLabel.IsEmpty)
             return false;
 
-        labelStart = i + 2;
-        labelEnd = closeBracket;
+        label = trimmedLabel.ToString();
+        labelStart = closeBracket - labelWithoutLeadingWhitespace.Length;
+        labelEnd = labelStart + trimmedLabel.Length;
         endExclusive = closeBracket + 1;
         return true;
     }

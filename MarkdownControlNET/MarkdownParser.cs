@@ -157,7 +157,14 @@ public static class MarkdownParser
     }
 
     private static bool IsListLine(string line)
-        => ListLineRegex.IsMatch(line);
+    {
+        Match match = ListLineRegex.Match(line);
+        if (!match.Success)
+            return false;
+
+        Group orderedNumber = match.Groups["num"];
+        return !orderedNumber.Success || int.TryParse(orderedNumber.ValueSpan, out _);
+    }
 
     private static List<ListItem> ParseListItems(IReadOnlyList<(int SourceLine, string Text)> listLines)
     {
@@ -310,7 +317,7 @@ public static class MarkdownParser
             return true;
         }
 
-        if (num.Success && int.TryParse(num.Value, out int n))
+        if (num.Success && int.TryParse(num.ValueSpan, out int n))
         {
             parsed = new ParsedListLine(
                 Indent: indent,
@@ -540,66 +547,9 @@ public static class MarkdownParser
 
     private static bool TryParseStandaloneImage(string line, out string altText, out string source)
     {
-        altText = string.Empty;
-        source = string.Empty;
-
-        if (string.IsNullOrWhiteSpace(line))
-            return false;
-
-        string s = line.Trim();
-        if (!s.StartsWith("![", StringComparison.Ordinal) || !s.EndsWith(")", StringComparison.Ordinal))
-            return false;
-
-        if (StartsWithReservedInlineDirectivePrefix(s, 2))
-            return false;
-
-        int altEnd = FindUnescapedChar(s, ']', 2);
-        if (altEnd < 0 || altEnd + 1 >= s.Length || s[altEnd + 1] != '(')
-            return false;
-
-        string rawSource = s[(altEnd + 2)..^1].Trim();
-        if (string.IsNullOrEmpty(rawSource))
-            return false;
-
-        if (rawSource.Length >= 2 && rawSource[0] == '<' && rawSource[^1] == '>')
-            rawSource = rawSource[1..^1].Trim();
-
-        if (string.IsNullOrEmpty(rawSource))
-            return false;
-
-        altText = s[2..altEnd];
-        source = rawSource;
-        return true;
-    }
-
-    private static bool StartsWithReservedInlineDirectivePrefix(string text, int start)
-    {
-        if (start < 0 || start + 2 >= text.Length)
-            return false;
-
-        ReadOnlySpan<char> remaining = text.AsSpan(start);
-        return remaining.StartsWith("FG:".AsSpan(), StringComparison.OrdinalIgnoreCase)
-            || remaining.StartsWith("BG:".AsSpan(), StringComparison.OrdinalIgnoreCase)
-            || remaining.StartsWith("FRAME:".AsSpan(), StringComparison.OrdinalIgnoreCase)
-            || remaining.StartsWith("PROGRESS:".AsSpan(), StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static int FindUnescapedChar(string text, char ch, int startIndex)
-    {
-        for (int i = Math.Max(0, startIndex); i < text.Length; i++)
-        {
-            if (text[i] != ch)
-                continue;
-
-            int backslashes = 0;
-            for (int j = i - 1; j >= 0 && text[j] == '\\'; j--)
-                backslashes++;
-
-            if ((backslashes & 1) == 0)
-                return i;
-        }
-
-        return -1;
+        string trimmed = line.Trim();
+        return InlineMarkdown.TryReadImageSpan(trimmed, 0, out int end, out altText, out source)
+            && end == trimmed.Length;
     }
 
     private static bool IsSpecialStart(IReadOnlyList<string> lines, int i)

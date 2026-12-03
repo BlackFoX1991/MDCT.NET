@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="MarkdownControlNET/MarkdownControlNET.csproj" Id="8a78612b-1f87-4451-85d9-1ad54d0a12f3" />
   <Project Path="MarkdownPad/MarkdownPad.csproj" Id="cd02594c-0a50-4898-9b57-ff1c48f28838" />
+  <Project Path="MDCT.Tests/MDCT.Tests.csproj" />
 </Solution>
